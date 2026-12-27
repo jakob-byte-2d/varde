@@ -74,12 +74,12 @@ const commit = async m => {
   if (busy || pending || over() || !mine()) return;
   if (mode === 'local') { await animate(m); return store.set('local', moves); }
   if (!info?.full) return toast('Den andre har ikke blitt med ennå.');
-  const ply = moves.length, e = epoch; pending = true; await animate(m); paint();
+  const ply = moves.length, e = epoch; pending = true; const shown = animate(m);
   while (e === epoch) {
-    try { const r = await call('move', { p_id: id, p_token: token, p_ply: ply, p_move: m }); offline = false; pending = false; if (r?.ok) line?.tell(); else await sync(true); break; }
+    try { const r = await call('move', { p_id: id, p_token: token, p_ply: ply, p_move: m }); offline = false; if (r?.ok) line?.tell(); await shown; if (e !== epoch) return; pending = false; if (!r?.ok) await sync(true); break; }
     catch { offline = true; paint(); await new Promise(r => setTimeout(r, 2500)); }
   }
-  if (e === epoch) paint();
+  if (e === epoch) refresh();
 };
 const tap = cell => {
   if (!mode || busy || pending || over()) return;

@@ -126,7 +126,13 @@ export class Room {
     if (now > this.until) return;
     this.controls.update(); this.renderer.render(this.scene, this.camera);
   }
-  tween(ms, step, delay = 0) { return new Promise(done => { this.flight.push({ start: performance.now() + delay, ms, step, done }); this.wake(ms + delay + 100); }); }
+  tween(ms, step, delay = 0) {
+    return new Promise(done => {
+      const f = { start: performance.now() + delay, ms, step, done }; this.flight.push(f); this.wake(ms + delay + 100);
+      // Nettleseren tegner ikke når fanen ligger i bakgrunnen. Da skal spillet likevel gå videre.
+      setTimeout(() => { if (this.flight.includes(f)) { this.flight = this.flight.filter(x => x !== f); step(1); done(); this.shadow(); } }, ms + delay + 600);
+    });
+  }
   resize(first) {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.low ? 1.25 : 2)); this.renderer.setSize(w, h);
