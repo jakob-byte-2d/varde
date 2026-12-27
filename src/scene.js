@@ -331,9 +331,11 @@ export class Room {
     await this.tween(quick ? 1 : 420 + far * 65, k => { const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) ** 2; moving.forEach((m, i) => { m.position.lerpVectors(starts[i], ends[i], e); m.position.y += lift * Math.sin(Math.PI * Math.min(1, k * 1.02)); }); });
     this.settle();
   }
-  clear() { this.rings.forEach(r => { r.visible = false; }); this.ghostStone.visible = false; if (this.raised !== undefined) { const c = this.raised; this.raised = undefined; this.cells[c].forEach((m, l) => m.position.copy(cellPos(c, l))); this.shadow(); } this.wake(); }
+  clear() { this.rings.forEach(r => { r.visible = false; }); this.ghostStone.visible = false; if (this.raised !== undefined) { const c = this.raised; this.raised = undefined; this.cells[c].forEach((m, l) => { m.position.copy(cellPos(c, l)); m.userData.cell = c; }); this.shadow(); } this.wake(); }
   ring(cell, color, opacity = 1) { const r = this.rings[cell], n = this.cells[cell].length; r.position.copy(cellPos(cell, n)); r.position.y = n ? r.position.y + 0.022 : (THICK + 0.25) * U; r.scale.setScalar(n ? 0.86 : 1); r.material.color.set(color); r.material.opacity = opacity; r.visible = true; this.wake(); }
   raise(cell) { this.raised = cell; this.cells[cell].forEach((m, l) => { m.position.copy(cellPos(cell, l)); m.position.y += 0.07; }); this.shadow(); }
+  // Viser tårnet svevende over målet til hoppet er bekreftet.
+  hover(from, to) { this.raised = from; const n = this.cells[to].length; this.cells[from].forEach((m, l) => { m.position.copy(cellPos(to, n + l)); m.position.y += 0.13; m.userData.cell = to; }); this.shadow(); }
   ghost(cell, who) { const g = this.ghostStone; g.visible = cell >= 0; if (g.visible) { g.material = this.ghostMat[who]; g.position.copy(cellPos(cell)); } this.wake(); }
   glow(chain) { chain.forEach((c, i) => { const m = this.cells[c].at(-1); this.tween(1, () => {}, 200 + i * 130).then(() => { if (this.cells[c].at(-1) === m) { m.material = this.gold[m.userData.who]; this.wake(); } }); }); }
   pick(x, y) { // gir grop, -1 for ingenting

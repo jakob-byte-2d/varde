@@ -10,7 +10,7 @@ const weak = matchMedia('(pointer: coarse)').matches && ((navigator.deviceMemory
 let room;
 try { room = new Room($('room'), { low: store.get('low', weak) }); } catch (e) { $('room').textContent = ''; document.body.classList.add('no3d'); $('sheet').innerHTML = '<h2>Stua kan ikke vises</h2><p>Nettleseren mangler støtte for 3D (WebGL). Prøv en annen nettleser, eller slå på maskinvareakselerasjon.</p>'; $('sheet').hidden = false; throw e; }
 
-let mode = null, g = V.newGame(), moves = [], me = null, info = null, id = null, token = null, line = null, sel = -1, spot = -1, busy = false, pending = false, near = false, epoch = 0, offline = false;
+let mode = null, g = V.newGame(), moves = [], me = null, info = null, id = null, token = null, line = null, sel = -1, spot = -1, aim = -1, busy = false, pending = false, near = false, epoch = 0, offline = false;
 let sound = store.get('sound', true), audio;
 
 /* ---------- lyd: tre mot tre ---------- */
@@ -47,7 +47,8 @@ const paint = () => {
   } else if (mode === 'online' && !info?.full) { text = 'Venter på at den andre skal bli med.'; act = [btn('Del lenken', invite, 'main')]; }
   else if (pending) text = offline ? 'Ikke noe nett. Prøver å sende trekket igjen.' : 'Sender trekket.';
   else if (!mine()) text = me === null && mode === 'online' ? `Du ser på. ${who(g.turn)} skal trekke.` : `${who(g.turn)} tenker.`;
-  else if (spot >= 0) { text = 'Legge steinen her?'; act = [btn('Avbryt', () => { spot = -1; refresh(); }), btn('Legg stein', () => commit(spot), 'main')]; }
+  else if (spot >= 0) { text = 'Legge steinen her?'; act = [btn('Avbryt', () => { spot = -1; refresh(); }), btn('Bekreft stein', () => commit(spot), 'main')]; }
+  else if (aim >= 0) { const h = g.towers[sel].length; text = `Hoppe hit? Tårnet ditt blir ${h + g.towers[aim].length} høyt.`; act = [btn('Avbryt', () => { aim = -1; refresh(); }), btn('Bekreft hopp', () => commit(V.jumps(g, sel).find(j => j.to === aim).move), 'main')]; }
   else if (sel >= 0) { const h = g.towers[sel].length, n = V.jumps(g, sel).length; text = n ? `Høyde ${h}: hopper nøyaktig ${h} steg. Velg hvor du vil lande.` : `Høyde ${h}: ingen lovlige hopp nå.`; act = [btn('Avbryt', () => { sel = -1; refresh(); })]; }
   else text = mode === 'local' ? `${NAMES[g.turn]} sin tur. ${g.left[g.turn] ? 'Trykk på en tom grop eller et tårn.' : 'Velg et tårn.'}` : g.left[me] ? 'Din tur. Trykk på en tom grop eller et tårn.' : 'Din tur. Du er tom for steiner, så velg et tårn.';
   if (offline && !pending && mode === 'online') text = 'Får ikke kontakt. Prøver igjen.';
@@ -57,7 +58,8 @@ const paint = () => {
 const refresh = () => {
   room.clear(); if (mode) {
     const l = g.last; if (l && !over()) { room.ring(l.to, '#ffffff', 0.5); if (l.from !== undefined && !g.towers[l.from].length) room.ring(l.from, '#ffffff', 0.22); }
-    if (sel >= 0) { room.raise(sel); for (const j of V.jumps(g, sel)) room.ring(j.to, '#ffb52e'); }
+    if (aim >= 0) { room.hover(sel, aim); room.ring(sel, '#ffb52e', 0.5); room.rings[sel].position.y = 0.2025; }
+    else if (sel >= 0) { room.raise(sel); for (const j of V.jumps(g, sel)) room.ring(j.to, '#ffb52e'); }
     if (spot >= 0) { room.ghost(spot, g.turn); room.ring(spot, '#ffb52e'); }
   } paint();
 };
@@ -66,7 +68,7 @@ const finish = () => { if (g.winner >= 0 && g.chain.length) room.glow(g.chain); 
 /* ---------- trekk ---------- */
 const animate = async m => {
   const n = V.play(g, m); if (!n) return false;
-  const e = epoch; busy = true; g = n; moves.push(m); sel = spot = -1; paint();
+  const e = epoch; busy = true; g = n; moves.push(m); sel = spot = aim = -1; paint();
   await room.move(n, document.hidden); if (e !== epoch) return true;
   tok(m >= 1000 ? 1 : 0.75); busy = false; refresh(); if (over()) finish(); return true;
 };
@@ -85,9 +87,9 @@ const tap = cell => {
   if (!mode || busy || pending || over()) return;
   if (!mine()) return me === null ? null : toast(info?.full ? `Det er ${who(g.turn)} sin tur.` : 'Den andre har ikke blitt med ennå.');
   if (mode === 'online' && !info?.full) return toast('Den andre har ikke blitt med ennå.');
-  if (cell < 0) { sel = spot = -1; return refresh(); }
-  if (sel >= 0) { const j = V.jumps(g, sel).find(j => j.to === cell); if (j) return commit(j.move); if (cell === sel) { sel = -1; return refresh(); } }
-  if (!g.towers[cell].length) { sel = -1; if (!g.left[g.turn]) return toast('Du er tom for steiner.'); if (spot === cell) return commit(cell); spot = cell; return refresh(); }
+  if (cell < 0) { sel = spot = aim = -1; return refresh(); }
+  if (sel >= 0) { const j = V.jumps(g, sel).find(j => j.to === cell); if (j) { aim = cell; return refresh(); } aim = -1; if (cell === sel) { sel = -1; return refresh(); } }
+  if (!g.towers[cell].length) { sel = -1; if (!g.left[g.turn]) return toast('Du er tom for steiner.'); spot = cell; return refresh(); }
   spot = -1;
   if (V.owner(g, cell) !== g.turn) { if (sel >= 0) toast(g.towers[cell].length > g.towers[sel].length ? 'Det tårnet er høyere enn ditt.' : `Et tårn på ${g.towers[sel].length} må gå nøyaktig ${g.towers[sel].length} steg rett fram.`); else toast('Motstanderen styrer det tårnet.'); return refresh(); }
   sel = cell; refresh();
@@ -100,7 +102,7 @@ const tap = cell => {
 }
 
 /* ---------- partier ---------- */
-const reset = list => { epoch++; busy = pending = false; sel = spot = -1; moves = list.slice(); g = V.replay(moves) ?? V.newGame(); room.set(g); if (over()) finish(); refresh(); };
+const reset = list => { epoch++; busy = pending = false; sel = spot = aim = -1; moves = list.slice(); g = V.replay(moves) ?? V.newGame(); room.set(g); if (over()) finish(); refresh(); };
 const leave = () => { epoch++; line?.stop(); line = null; info = id = token = null; me = null; near = offline = pending = busy = false; };
 const local = fresh => { leave(); mode = 'local'; history.replaceState(null, '', location.pathname); let list = fresh ? [] : store.get('local', []); if (!V.replay(list)) list = []; store.set('local', list); room.seat(false); room.lit(true); sheet(); reset(list); room.home(false, false); };
 
@@ -170,7 +172,7 @@ $('menuBtn').onclick = () => {
     live && info?.full && !over() ? quit : null, btn('Til menyen', menu, 'plain'));
 };
 $('helpBtn').onclick = () => { if (mode) help(() => sheet()); else if (!$('sheet').querySelector('.help')) { const k = [...$('sheet').children], x = $('sheet'); help(() => { x.replaceChildren(...k); }); } };
-addEventListener('keydown', e => { if (e.key === 'Escape' && mode) { if (!$('sheet').hidden) sheet(); else { sel = spot = -1; refresh(); } } });
+addEventListener('keydown', e => { if (e.key === 'Escape' && mode) { if (!$('sheet').hidden) sheet(); else { sel = spot = aim = -1; refresh(); } } });
 
 const start = new URLSearchParams(location.search).get('p');
 if (start && /^[0-9a-f]{10}$/.test(start)) {
