@@ -130,7 +130,8 @@ const open = async (x, t) => {
   room.seat(me === 1); reset(info.moves); room.home(false, false); watch(); if (!info.full && me !== null) invite();
 };
 const watch = () => { const mineNow = id; line?.stop(); line = listen(id, me === null ? null : me ? 'dark' : 'light', { changed: () => { if (id === mineNow) sync(); }, present: list => { if (id !== mineNow) return; const n = list.includes(me ? 'light' : 'dark'); if (n !== near) { near = n; room.lit(near); paint(); } } }); };
-setInterval(() => { if (mode === 'online' && !document.hidden && (!mine() || !info?.full || over() || offline || me === null)) sync(); }, 5000);
+// Reserve hvis direktekoblingen faller ut. Sjeldnere når det er din egen tur.
+let beat = 0; setInterval(() => { beat++; if (mode === 'online' && !document.hidden && (beat % 3 === 0 || !mine() || !info?.full || offline)) sync(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { sync(); room.shadow(); } });
 const rematch = async () => { try { const r = await call('rematch', { p_id: id, p_token: token }), t = token; if (!r?.id) return toast('Fikk ikke startet omkamp.'); line?.tell(); store.set('t:' + r.id, t); await open(r.id, t); toast(`Nytt parti med byttede farger. ${g.turn === me ? 'Du begynner.' : `${who(g.turn)} begynner.`}`, 3500); } catch { toast('Får ikke kontakt. Prøv igjen.'); } };
 
