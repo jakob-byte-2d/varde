@@ -18,6 +18,7 @@ Du vinner når tårnene dine danner en kjede mellom to motsatte sider, eller nå
 - `src/rules.js` – reglene, uten grafikk
 - `src/scene.js` – stua, brettet og steinene (three.js)
 - `src/main.js` – menyer, trekk og partier
+- `src/fysikk.js` – fysikken i «Lek med brettet» (Rapier), lastes først når den brukes
 - `src/net.js` – online spill (Supabase)
 - `supabase/varde.sql` – tabellen og funksjonene i databasen
 - `app.js` – ferdig bygget kode som nettsiden bruker
@@ -29,4 +30,4 @@ npm install
 npm run build
 ```
 
-Commit også `app.js` og `index.html`. GitHub Pages publiserer `main` slik den ligger.
+Commit også `app.js`, `fysikk.js` og `index.html`. GitHub Pages publiserer `main` slik den ligger.

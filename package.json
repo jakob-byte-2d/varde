@@ -3,7 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --target=es2022 --outfile=app.js && node bygg.mjs"
+    "build": "esbuild src/main.js --bundle --minify --target=es2022 --outfile=app.js && esbuild src/fysikk.js --bundle --minify --format=esm --target=es2022 --outfile=fysikk.js && node bygg.mjs"
   },
-  "devDependencies": { "@supabase/supabase-js": "^2", "esbuild": "^0", "three": "^0.188.0" }
+  "devDependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@supabase/supabase-js": "^2",
+    "esbuild": "^0",
+    "three": "^0.188.0"
+  }
 }

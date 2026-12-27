@@ -10,7 +10,7 @@ const U = 0.01, PITCH = 40, ROW = PITCH * Math.sqrt(3) / 2;
 const THICK = 20, DISH_R = 42, DISH_D = 34, DISH = DISH_R - Math.sqrt(DISH_R ** 2 - (DISH_D / 2) ** 2);
 const ON_BOARD = THICK - DISH + 0.73, TIER = 10.54, FLOOR = -420;
 const v = (x, y, z) => new T.Vector3(x * U, z * U, -y * U);
-const cellPos = (i, level = 0) => v((CELLS[i].q + CELLS[i].r / 2) * PITCH, CELLS[i].r * ROW, ON_BOARD + level * TIER);
+export const cellPos = (i, level = 0) => v((CELLS[i].q + CELLS[i].r / 2) * PITCH, CELLS[i].r * ROW, ON_BOARD + level * TIER);
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 /* ---------- teksturer ---------- */
@@ -53,7 +53,7 @@ const planar = (geo, mm, ox = 0, oy = 0) => {
 const tone = (g, f) => { const n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.fill(f(i), i * 3, i * 3 + 3); g.setAttribute('color', new T.BufferAttribute(c, 3)); return g; };
 
 /* ---------- stein og brett, samme form som fresemodellen ---------- */
-const stoneShape = () => {
+const stoneProfile = () => {
   const D = 33, H = 12, DR = 45, CR = 40, FOOT = 14, de = D / 2 - 3, drop = Math.sqrt(DR ** 2 - FOOT ** 2 / 4), top = drop - Math.sqrt(DR ** 2 - de ** 2);
   const ce = D / 2 - 3.2, cd = CR - Math.sqrt(CR ** 2 - ce ** 2), lean = Math.asin(de / DR), sr = 3 / (1 - Math.sin(lean)), belly = top + sr * Math.cos(lean);
   const pts = [[0, 0], [FOOT / 2, 0]];
@@ -63,7 +63,10 @@ const stoneShape = () => {
   for (let i = 1; i <= 7; i++) { const a = amax * i / 7; pts.push([D / 2 - ur + ur * Math.cos(a), belly + ur * Math.sin(a)]); }
   pts.push([ce - 0.5, H - 0.05]);
   for (let i = 5; i >= 0; i--) { const x = (ce - 1) * i / 5; pts.push([x, H - cd + CR - Math.sqrt(CR ** 2 - x * x)]); }
-  const g = new T.LatheGeometry(pts.map(([x, y]) => new T.Vector2(x * U, y * U)), 40);
+  return { pts, ce, belly };
+};
+const stoneShape = () => {
+  const { pts, ce, belly } = stoneProfile(), g = new T.LatheGeometry(pts.map(([x, y]) => new T.Vector2(x * U, y * U)), 40);
   // Litt mørkere nede i skålen og under magen, der lyset ikke når.
   return tone(g, i => { const j = i % pts.length, [x, y] = pts[j]; return j >= pts.length - 7 ? 0.74 + 0.2 * (x / ce) ** 2 : y < belly ? 0.62 + 0.38 * y / belly : 1; });
 };
@@ -90,6 +93,25 @@ const boardGeometry = () => {
   tone(side, () => 1); tone(top, () => 1);
   const bowls = CELLS.map(c => bowl.clone().translate((c.q + c.r / 2) * PITCH * U, 0, -c.r * ROW * U));
   return planar(mergeGeometries([side, top, ...bowls].map(g => { const x = g.index ? g.toNonIndexed() : g; x.deleteAttribute('uv'); return x; })), 330);
+};
+
+// Enklere former til fysikken. Steinene griper i hverandre langs kanten av skålen, så her får de en
+// bred fot og en flat topp i stablehøyden. Gropene får flat bunn i høyden der steinen hviler.
+export const bodyShapes = () => {
+  const LIP = 13, stone = [[12.5, 0, TIER], [16.5, 3, 8]].map(a => a.map(x => x * U));
+  // Tre bord på kryss blir akkurat sekskanten.
+  const slabs = [0, 1, 2].map(k => ({ size: [290 / Math.sqrt(3) * U, ON_BOARD * U, 290 * U], yaw: k * Math.PI / 3 }));
+  const vertices = [], indices = [], M = 18;
+  for (const c of CELLS) {
+    const n = vertices.length / 3, cx = (c.q + c.r / 2) * PITCH, cy = c.r * ROW;
+    for (const [r, z] of [[LIP, ON_BOARD - 0.02], [DISH_D / 2, THICK]]) for (let i = 0; i < M; i++) { const a = i / M * Math.PI * 2; vertices.push((cx + r * Math.cos(a)) * U, z * U, -(cy + r * Math.sin(a)) * U); }
+    for (let i = 0; i < M; i++) { const k = (i + 1) % M; indices.push(n + i, n + k, n + M + i, n + k, n + M + k, n + M + i); }
+  }
+  const n = vertices.length / 3, shape = new T.Shape(hexRing(8).map(([x, y]) => new T.Vector2(x * U, y * U)));
+  for (const c of CELLS) { const h = new T.Path(); h.absarc((c.q + c.r / 2) * PITCH * U, c.r * ROW * U, DISH_D / 2 * U, 0, Math.PI * 2, true); shape.holes.push(h); }
+  const top = new T.ShapeGeometry(shape, 9), p = top.attributes.position;
+  for (let i = 0; i < p.count; i++) vertices.push(p.getX(i), THICK * U, -p.getY(i)); for (const k of top.index.array) indices.push(n + k);
+  return { stone, slabs, dishes: { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) } };
 };
 
 export class Room {
@@ -123,6 +145,11 @@ export class Room {
       });
       this.shadow();
     }
+    if (this.toy && !this.tidying) {
+      const sec = Math.min(0.05, (now - (this.before ?? now)) / 1000);
+      if (this.toy.advance(sec)) { this.follow(); this.shadow(); }
+    }
+    this.before = now;
     if (now > this.until) return;
     this.controls.update(); this.renderer.render(this.scene, this.camera);
   }
@@ -292,16 +319,17 @@ export class Room {
   game() {
     const g = this.table = new T.Group(); this.scene.add(g);
     const oak = wood('#d3aa73', '#8a5a2d', { size: 1024, lines: 260, strength: 0.17 });
-    const board = new T.Mesh(boardGeometry(), new T.MeshStandardMaterial({ map: oak, vertexColors: true, roughness: 0.5, side: T.DoubleSide })); board.castShadow = board.receiveShadow = true; g.add(board);
+    const board = new T.Mesh(boardGeometry(), new T.MeshStandardMaterial({ map: oak, vertexColors: true, roughness: 0.5, side: T.DoubleSide })); board.castShadow = board.receiveShadow = true;
+    const slab = this.board = new T.Group(); slab.add(board); g.add(slab);
     const slot = new T.Shape(); slot.absarc(0.52, 0, 0.015, -Math.PI / 2, Math.PI / 2, false); slot.absarc(-0.52, 0, 0.015, Math.PI / 2, Math.PI * 1.5, false);
     const sg = new T.ShapeGeometry(slot, 8), dark = new T.MeshStandardMaterial({ color: '#6b4424', roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }), my = 128.96;
-    [[0], [-3, 3], [-5.5, 0, 5.5]].forEach((rows, k) => { for (const turn of [k * 60, k * 60 + 180]) for (const d of rows) { const a = (turn + 90) * Math.PI / 180, m = new T.Mesh(sg, dark); m.position.copy(v((my + d) * Math.cos(a), (my + d) * Math.sin(a), THICK + 0.06)); m.rotation.set(-Math.PI / 2, 0, turn * Math.PI / 180); m.receiveShadow = true; g.add(m); } });
+    [[0], [-3, 3], [-5.5, 0, 5.5]].forEach((rows, k) => { for (const turn of [k * 60, k * 60 + 180]) for (const d of rows) { const a = (turn + 90) * Math.PI / 180, m = new T.Mesh(sg, dark); m.position.copy(v((my + d) * Math.cos(a), (my + d) * Math.sin(a), THICK + 0.06)); m.rotation.set(-Math.PI / 2, 0, turn * Math.PI / 180); m.receiveShadow = true; slab.add(m); } });
 
     const base = stoneShape(), geos = [0, 1, 2, 3].map(i => planar(base.clone(), 90, i * 0.27, i * 0.41));
     const mat = [wood('#e6cd9f', '#a97c45', { strength: 0.16 }), wood('#55321f', '#1d0f07', { strength: 0.3 })].map((map, i) => new T.MeshStandardMaterial({ map, vertexColors: true, roughness: i ? 0.42 : 0.5, side: T.DoubleSide }));
     const gold = mat.map(m => { const c = m.clone(); c.color.set('#ffa62b'); c.emissive = new T.Color('#ff8a00'); c.emissiveIntensity = 0.42; return c; });
     this.mat = mat; this.gold = gold;
-    this.stones = [0, 1].map(who => Array.from({ length: STONES }, (_, i) => { const m = new T.Mesh(geos[i % 4], mat[who]); m.castShadow = m.receiveShadow = true; m.userData = { who }; m.rotation.y = rnd() * 6; g.add(m); return m; }));
+    this.stones = [0, 1].map(who => Array.from({ length: STONES }, (_, i) => { const m = new T.Mesh(geos[i % 4], mat[who]); m.castShadow = m.receiveShadow = true; m.userData = { who, yaw: rnd() * 6 }; m.rotation.y = m.userData.yaw; g.add(m); return m; }));
     const ring = new T.RingGeometry(0.152, 0.183, 44); ring.rotateX(-Math.PI / 2);
     this.rings = CELLS.map(() => { const m = new T.Mesh(ring, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 })); m.visible = false; m.renderOrder = 3; g.add(m); return m; });
     const disc = new T.CircleGeometry(0.2, 20); disc.rotateX(-Math.PI / 2); const none = new T.MeshBasicMaterial({ visible: false });
@@ -314,11 +342,14 @@ export class Room {
   seat(dark) { this.table.rotation.y = dark ? Math.PI : 0; this.shadow(); }
   // Legger alle steinene rett på plass, uten bevegelse.
   set(state) {
-    this.flight = []; this.cells = CELLS.map(() => []); this.reserve = [this.stones[0].slice(), this.stones[1].slice()];
+    this.flight = []; this.raised = undefined; this.arrange(state); this.settle(); this.clear();
+  }
+  arrange(state) {
+    this.cells = CELLS.map(() => []); this.reserve = [this.stones[0].slice(), this.stones[1].slice()];
     state.towers.forEach((t, i) => t.forEach(who => this.cells[i].push(this.reserve[who].pop())));
-    this.settle(); this.clear();
   }
   settle() {
+    this.stones.flat().forEach(m => m.rotation.set(0, m.userData.yaw, 0)); this.board.position.set(0, 0, 0); this.board.quaternion.identity();
     for (const who of [0, 1]) this.reserve[who].forEach((m, i) => { m.position.copy(this.reservePos(who, i)); m.userData.cell = -1; m.material = this.mat[who]; });
     this.cells.forEach((t, c) => t.forEach((m, l) => { m.position.copy(cellPos(c, l)); m.userData.cell = c; m.material = this.mat[m.userData.who]; })); this.shadow();
   }
@@ -338,6 +369,40 @@ export class Room {
   hover(from, to) { this.raised = from; const n = this.cells[to].length; this.cells[from].forEach((m, l) => { m.position.copy(cellPos(to, n + l)); m.position.y += 0.13; m.userData.cell = to; }); this.shadow(); }
   ghost(cell, who) { const g = this.ghostStone; g.visible = cell >= 0; if (g.visible) { g.material = this.ghostMat[who]; g.position.copy(cellPos(cell)); } this.wake(); }
   glow(chain) { chain.forEach((c, i) => { const m = this.cells[c].at(-1); this.tween(1, () => {}, 200 + i * 130).then(() => { if (this.cells[c].at(-1) === m) { m.material = this.gold[m.userData.who]; this.wake(); } }); }); }
+  /* ---------- lek med brettet ---------- */
+  async play(load, state, knock) {
+    const { start } = await load(); this.set(state);
+    const turned = this.table.rotation.y, box = (w, d, h, x, y, z, o = {}) => ({ size: [w * U, h * U, d * U], at: [x, y, z + h / 2], yaw: 0, ...o }), rod = (r, h, x, y, z, o = {}) => ({ r: r * U, h: h * U, at: [x, y, z + h / 2], yaw: 0, ...o });
+    // Bordet, tingene på det, sofaen, gulvet og veggene stopper steinene.
+    const fixed = [box(1240, 720, 60, 0, 50, -60), box(5400, 4700, 200, 0, -250, FLOOR - 188, { grip: 0.8 }), box(5400, 200, 2700, 0, 2100, FLOOR), box(5400, 200, 2700, 0, -2600, FLOOR), box(200, 4700, 2700, -2700, -250, FLOOR), box(200, 4700, 2700, 2700, -250, FLOOR),
+      box(2300, 930, 390, -150, 1330, FLOOR + 100, { grip: 0.9 }), box(2300, 300, 760, -150, 1700, FLOOR + 130), rod(40, 90, 300, 175, 0), rod(40, 90, -330, 20, 0), box(150, 215, 30, 440, -30, 0, { yaw: 0.24 }), rod(64, 9, -260, 262, 0), rod(31, 92, -260, 262, 4)]
+      .map(f => { const p = v(...f.at).applyAxisAngle(new T.Vector3(0, 1, 0), -turned); return { ...f, at: p.toArray(), yaw: f.yaw - turned }; });
+    this.meshes = this.stones.flat();
+    this.toy = await start({ ...bodyShapes(), fixed, onKnock: knock, stones: this.meshes.map(m => ({ at: m.position.toArray(), q: { x: 0, y: Math.sin(m.userData.yaw / 2), z: 0, w: Math.cos(m.userData.yaw / 2) } })) });
+    this.wake();
+  }
+  follow() { const put = (o, [p, q]) => { o.position.set(p.x, p.y, p.z); o.quaternion.set(q.x, q.y, q.z, q.w); }; this.meshes.forEach((m, i) => put(m, this.toy.pose(i))); put(this.board, this.toy.pose(-1)); }
+  aim(x, y) { const b = this.renderer.domElement.getBoundingClientRect(); this.ray.setFromCamera(new T.Vector2((x - b.left) / b.width * 2 - 1, 1 - (y - b.top) / b.height * 2), this.camera); }
+  // Steiner løftes litt og flyttes bortover. Brettet følger fingeren oppover og kan vippes.
+  grab(x, y) {
+    if (!this.toy || this.tidying) return false; this.aim(x, y);
+    const hit = this.ray.intersectObjects([...this.meshes, this.board], true)[0]; if (!hit) return false;
+    const i = this.meshes.indexOf(hit.object), n = new T.Vector3(); this.camera.getWorldDirection(n); this.plane = new T.Plane();
+    if (i >= 0) { const c = hit.object.getWorldPosition(new T.Vector3()), up = Math.max(0.55, c.y + 0.45); this.plane.setFromNormalAndCoplanarPoint(new T.Vector3(0, 1, 0), new T.Vector3(0, hit.point.y, 0)); this.offset = c.clone().sub(hit.point); this.lift = up - hit.point.y - this.offset.y; }
+    else { this.plane.setFromNormalAndCoplanarPoint(n.setY(n.y * 0.35).normalize(), hit.point); this.offset = new T.Vector3(); this.lift = 0; }
+    const at = hit.point.clone().add(this.offset).add(new T.Vector3(0, this.lift, 0)); this.toy.hold(i, this.table.worldToLocal(at), i < 0 ? this.board.worldToLocal(hit.point.clone()) : null); this.wake(); return true;
+  }
+  dragTo(x, y) { if (!this.toy) return; this.aim(x, y); const p = this.ray.ray.intersectPlane(this.plane, new T.Vector3()); if (!p) return; p.add(this.offset); p.y += this.lift; p.set(Math.max(-22, Math.min(22, p.x)), Math.max(-4, Math.min(8, p.y)), Math.max(-16, Math.min(20, p.z))); this.toy.drag(this.table.worldToLocal(p)); this.wake(); }
+  release() { this.toy?.drop(); }
+  // Alt glir tilbake dit det hører hjemme.
+  async tidy(state) {
+    if (!this.toy || this.tidying) return; this.release(); this.tidying = true; this.arrange(state);
+    const goal = new Map(); for (const who of [0, 1]) this.reserve[who].forEach((m, i) => goal.set(m, this.reservePos(who, i))); this.cells.forEach((t, c) => t.forEach((m, l) => goal.set(m, cellPos(c, l)))); goal.set(this.board, new T.Vector3());
+    const list = [...goal].map(([m, p]) => ({ m, p, p0: m.position.clone(), q0: m.quaternion.clone(), q: new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), m.userData.yaw ?? 0) }));
+    await this.tween(900, k => { const e = k * k * (3 - 2 * k); for (const { m, p, p0, q0, q } of list) { m.position.lerpVectors(p0, p, e); m.position.y += Math.sin(Math.PI * k) * (m === this.board ? 0.1 : 0.5 + Math.min(1.4, p0.distanceTo(p) * 0.14)); m.quaternion.slerpQuaternions(q0, q, e); } });
+    if (this.toy) { for (const { m, p, q } of list) this.toy.place(m === this.board ? -1 : this.meshes.indexOf(m), p.toArray(), q); } this.tidying = false; this.wake();
+  }
+  endPlay(state) { this.toy?.stop(); this.toy = null; this.tidying = false; this.set(state); }
   pick(x, y) { // gir grop, -1 for ingenting
     const b = this.renderer.domElement.getBoundingClientRect(); this.ray.setFromCamera(new T.Vector2((x - b.left) / b.width * 2 - 1, 1 - (y - b.top) / b.height * 2), this.camera);
     const hit = this.ray.intersectObjects([...this.stones.flat(), ...this.discs], false)[0]; return hit ? hit.object.userData.cell ?? -1 : -1;
