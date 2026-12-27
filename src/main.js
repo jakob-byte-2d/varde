@@ -202,6 +202,20 @@ $('menuBtn').onclick = () => {
 $('helpBtn').onclick = () => { if (mode) help(() => sheet()); else if (!$('sheet').querySelector('.help')) { const k = [...$('sheet').children], x = $('sheet'); help(() => { x.replaceChildren(...k); }); } };
 addEventListener('keydown', e => { if (e.key === 'Escape' && mode) { if (!$('sheet').hidden) sheet(); else { sel = spot = aim = -1; refresh(); } } });
 
+// Nettleseren kan beholde en gammel forside i ti minutter. Spør derfor etter nyeste versjon, og last på nytt når det ikke forstyrrer.
+let asked = 0;
+const freshen = async () => {
+  if (!version || Date.now() - asked < 60000) return; asked = Date.now();
+  try {
+    const now = (await (await fetch(location.pathname + '?sjekk=' + Date.now(), { cache: 'no-store' })).text()).match(/app\.js\?(v=\w+)/)?.[1];
+    if (!now || now === version || sessionStorage.getItem('varde:ny') === now) return;
+    if (room.toy || opening || busy || pending || mode === 'local' || sel >= 0 || spot >= 0 || document.activeElement?.tagName === 'INPUT') { asked = 0; return; }
+    sessionStorage.setItem('varde:ny', now); location.reload();
+  } catch { }
+};
+freshen(); setInterval(() => { if (!document.hidden) freshen(); }, 90000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) freshen(); });
+
 const start = new URLSearchParams(location.search).get('p');
 if (start && /^[0-9a-f]{10}$/.test(start)) {
   const key = location.hash.slice(1); if (/^[0-9a-f-]{36}$/.test(key)) store.set('t:' + start, key);
